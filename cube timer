@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Silky Cube Timer</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{width:100%;height:100%;background:#0A0F2F;color:#EDF2F7;font-family:'Inter',sans-serif;display:flex;justify-content:center;align-items:flex-start;padding-top:1.5rem;}
+.container{width:94%;max-width:1080px;}
+#timer{font-size:4.8rem;font-weight:600;text-align:center;margin-bottom:0.6rem;color:#FFF;}
+#scramble{text-align:center;font-size:1.35rem;margin-bottom:1rem;padding:.6rem 1rem;background:rgba(255,255,255,0.08);border-radius:10px;font-weight:500;}
+#stats{text-align:center;margin-bottom:1rem;font-size:1rem;}
+#stats span{font-weight:600;}
+#sessionList{display:flex;gap:.5rem;justify-content:center;margin-bottom:1rem;flex-wrap:wrap;}
+.session-btn{padding:.5rem 1rem;border:none;background:rgba(255,255,255,0.1);color:#fff;border-radius:8px;cursor:pointer;font-weight:500;transition:0.2s;}
+.session-btn.selected,.session-btn:hover{background:#1E3A8A;}
+#solvesList{max-height:170px;overflow-y:auto;background:rgba(255,255,255,0.05);border-radius:10px;padding:.7rem;margin-bottom:1rem;font-size:1rem;}
+.solve-entry{margin-bottom:.35rem;}
+#graphCanvas{width:100%;border-radius:12px;background:rgba(255,255,255,0.04);margin-bottom:1rem;}
+#controls{display:flex;justify-content:center;gap:.8rem;margin-bottom:1rem;flex-wrap:wrap;}
+.btn{padding:.55rem 1rem;border:none;background:#1B2561;color:#fff;border-radius:8px;cursor:pointer;font-weight:500;transition:0.2s;}
+.btn:hover{background:#0F1A4A;}
+</style>
+</head>
+<body>
+<div class="container">
+  <div id="sessionList"></div>
+
+  <div id="scramble">Loading scramble...</div>
+
+  <div id="timer">00:00.00</div>
+
+  <div id="stats">
+    Solves: <span id="count">0</span><br>
+    AO5: <span id="ao5">N/A</span> | AO12: <span id="ao12">N/A</span><br>
+    Best: <span id="best">N/A</span> | Worst: <span id="worst">N/A</span>
+  </div>
+
+  <div id="solvesList"></div>
+
+  <canvas id="graphCanvas" width="700" height="200"></canvas>
+
+  <div id="controls">
+    <button class="btn" id="addSession">+ Session (N)</button>
+    <button class="btn" id="clearAll">Clear All</button>
+  </div>
+</div>
+
+<script>
+// STORAGE
+const STORAGE_KEY = "silkyCubeTimerData";
+let sessions = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || [{ name:"Session 1", solves:[] }];
+let currentIndex = 0;
+function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions)); }
+
+// SCRAMBLE
+function genScramble(){
+  const moves=["R","L","U","D","F","B"], mods=["","'","2"];
+  let out="", last="";
+  for(let i=0;i<20;i++){
+    let mv;
+    do{ mv=moves[Math.floor(Math.random()*moves.length)]; } while(mv===last);
+    last=mv;
+    out += mv + mods[Math.floor(Math.random()*mods.length)] + " ";
+  }
+  return out.trim();
+}
+
+// TIME
+function formatTime(ms){
+  const m=Math.floor(ms/60000), s=Math.floor((ms%60000)/1000), cs=Math.floor((ms%1000)/10);
+  return `${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}.${String(cs).padStart(2,"0")}`;
+}
+
+// UI
+const scrambleEl = document.getElementById("scramble");
+const timerEl = document.getElementById("timer");
+const sessionListEl = document.getElementById("sessionList");
+const solvesListEl = document.getElementById("solvesList");
+const countEl = document.getElementById("count");
+const ao5El = document.getElementById("ao5");
+const ao12El = document.getElementById("ao12");
+const bestEl = document.getElementById("best");
+const worstEl = document.getElementById("worst");
+const graphCanvas = document.getElementById("graphCanvas");
+const ctx = graphCanvas.getContext("2d");
+
+// GRAPH
+function drawGraph(){
+  ctx.clearRect(0,0,graphCanvas.width,graphCanvas.height);
+  const solves = sessions[currentIndex].solves;
+  if(!solves.length) return;
+  const times = solves.map(s=>s.time + (s.penalty||0));
+  const w = graphCanvas.width, h = graphCanvas.height, padding=20;
+  const maxT = Math.max(...times), minT = Math.min(...times);
+
+  function yPos(t){ return padding + ((maxT - t)/(maxT - minT||1))*(h-2*padding); }
+
+  ctx.beginPath();
+  ctx.lineWidth=2; ctx.strokeStyle="#6CFF9B";
+  times.forEach((t,i)=>{
+    const x = padding + (i/(times.length-1||1))*(w-2*padding);
+    const y = yPos(t);
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+
+  let bestSoFar = Infinity;
+  times.forEach((t,i)=>{
+    const x = padding + (i/(times.length-1||1))*(w-2*padding);
+    const y = yPos(t);
+    if(t < bestSoFar){ ctx.fillStyle="#6CFF9B"; bestSoFar=t; }
+    else if(i>0 && t > times[i-1]) ctx.fillStyle="#FF5555";
+    else ctx.fillStyle="#FFD700";
+    ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill();
+  });
+}
+
+// UPDATE UI
+function updateStats(){
+  const session = sessions[currentIndex];
+  countEl.textContent = session.solves.length;
+  const vals = session.solves.filter(s=>!s.dnf).map(s=>s.time+(s.penalty||0));
+  bestEl.textContent = vals.length?formatTime(Math.min(...vals)):"N/A";
+  worstEl.textContent = vals.length?formatTime(Math.max(...vals)):"N/A";
+  function avg(n){
+    if(vals.length<n) return "N/A";
+    const sorted=vals.slice(-n).sort((a,b)=>a-b).slice(1,-1);
+    return formatTime(sorted.reduce((a,b)=>a+b,0)/sorted.length);
+  }
+  ao5El.textContent = avg(5);
+  ao12El.textContent = avg(12);
+
+  solvesListEl.innerHTML = session.solves.map((s,i)=>`<div class="solve-entry">${i+1}. ${formatTime(s.time)}${s.penalty?"+2":""}${s.dnf?" DNF":""}</div>`).join("");
+
+  drawGraph(); save();
+}
+
+// SESSIONS UI
+function updateSessions(){
+  sessionListEl.innerHTML = "";
+  sessions.forEach((s,i)=>{
+    const btn = document.createElement("button");
+    btn.textContent = s.name;
+    btn.className = "session-btn" + (i===currentIndex?" selected":"");
+    btn.onclick = ()=>{ currentIndex=i; updateStats(); };
+    sessionListEl.appendChild(btn);
+  });
+}
+
+// TIMER LOGIC
+let solving=false, startTime=0, intervalId=null;
+
+document.addEventListener("keydown", e=>{
+  if(e.repeat) return;
+  if(e.code==="Space" && !solving){
+    solving=true;
+    startTime=Date.now();
+    timerEl.style.color="#fff";
+    intervalId = setInterval(()=> timerEl.textContent = formatTime(Date.now() - startTime), 10);
+  } else if(e.code==="Space" && solving){
+    clearInterval(intervalId);
+    solving=false;
+    const time=Date.now()-startTime;
+    sessions[currentIndex].solves.push({time,penalty:0,dnf:false});
+    scrambleEl.textContent=genScramble();
+    updateStats();
+  }
+});
+
+document.addEventListener("keyup", e=>{
+  if(!solving && sessions[currentIndex].solves.length){
+    const last = sessions[currentIndex].solves.at(-1);
+    if(e.key==="2"){ last.penalty=2000; updateStats(); }
+    if(e.key==="3"){ last.dnf=true; updateStats(); }
+    if(e.key.toLowerCase()==="r"){ sessions[currentIndex].solves.pop(); updateStats(); }
+    if(e.key.toLowerCase()==="n"){ sessions.push({name:`Session ${sessions.length+1}`,solves:[]}); currentIndex=sessions.length-1; updateStats(); updateSessions(); }
+  }
+});
+
+// BUTTONS
+document.getElementById("addSession").onclick=()=>{
+  sessions.push({name:`Session ${sessions.length+1}`,solves:[]}); currentIndex=sessions.length-1; updateStats(); updateSessions();
+};
+document.getElementById("clearAll").onclick=()=>{
+  if(confirm("Clear all solves?")){ sessions=[{name:"Session 1",solves:[]}]; currentIndex=0; updateStats(); updateSessions(); }
+};
+
+// INIT
+scrambleEl.textContent=genScramble();
+updateSessions();
+updateStats();
+</script>
+</body>
+</html>
